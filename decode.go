@@ -130,7 +130,11 @@ func decodeJSONRaw(gcv spanner.GenericColumnValue, raw *json.RawMessage) error {
 		*raw = nil
 		return nil
 	}
-	*raw = json.RawMessage(gcv.Value.GetStringValue())
+	wire, ok := gcv.Value.GetKind().(*structpb.Value_StringValue)
+	if !ok || wire == nil {
+		return fmt.Errorf("spancodec: JSON value carries %T, not a string value", gcv.Value.GetKind())
+	}
+	*raw = json.RawMessage(wire.StringValue)
 	return nil
 }
 

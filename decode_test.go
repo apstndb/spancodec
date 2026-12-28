@@ -9,6 +9,7 @@ import (
 	sppb "cloud.google.com/go/spanner/apiv1/spannerpb"
 	"github.com/apstndb/spanvalue/gcvctor"
 	"github.com/google/go-cmp/cmp"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/apstndb/spancodec"
 )
@@ -169,6 +170,47 @@ func TestDecodeJSONRawMessage(t *testing.T) {
 			t.Errorf("raw = %s, want {\"a\":1}", raw)
 		}
 	})
+
+	t.Run("preserves wire text", func(t *testing.T) {
+		t.Parallel()
+		const wire = ` { "n": 9007199254740993, "s": "\u0061" } `
+		gcv := spanner.GenericColumnValue{
+			Type:  &sppb.Type{Code: sppb.TypeCode_JSON},
+			Value: structpb.NewStringValue(wire),
+		}
+		var raw json.RawMessage
+		if err := spancodec.Decode(gcv, &raw); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff(wire, string(raw)); diff != "" {
+			t.Errorf("wire text (-want +got):\n%s", diff)
+		}
+	})
+
+	for _, tc := range []struct {
+		name  string
+		value *structpb.Value
+	}{
+		{"bool", structpb.NewBoolValue(true)},
+		{"number", structpb.NewNumberValue(42)},
+		{"list", structpb.NewListValue(&structpb.ListValue{})},
+		{"struct", structpb.NewStructValue(&structpb.Struct{})},
+		{"unset kind", &structpb.Value{}},
+		{"missing value", nil},
+		{"nil string wrapper", &structpb.Value{Kind: (*structpb.Value_StringValue)(nil)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			gcv := spanner.GenericColumnValue{Type: &sppb.Type{Code: sppb.TypeCode_JSON}, Value: tc.value}
+			raw := json.RawMessage(`"unchanged"`)
+			if err := spancodec.Decode(gcv, &raw); err == nil {
+				t.Error("want error for non-string JSON wire value")
+			}
+			if diff := cmp.Diff(`"unchanged"`, string(raw)); diff != "" {
+				t.Errorf("destination changed on error (-want +got):\n%s", diff)
+			}
+		})
+	}
 
 	t.Run("null yields nil", func(t *testing.T) {
 		t.Parallel()
